@@ -158,5 +158,6 @@ class AnnotationEngine:
         return {
             "view_name": arranged_view.get("name", "UNKNOWN"),
             "annotations": annotations,
-            "legend": legend
+            "legend": legend,
+            "text_height": self.text_height
         }

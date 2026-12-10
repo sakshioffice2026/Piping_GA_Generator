@@ -145,14 +145,16 @@ class DXFExporter:
             builder = self.msp.add_multileader_mtext("Standard")
             builder.set_content(
                 str(line_number),
-                char_height=3.0,
+                char_height=annotation_data.get("text_height", 3.0),
                 alignment=(
                     mleader.TextAlignment.left
                     if on_left
                     else mleader.TextAlignment.right
                 ),
             )
-            builder.set_arrow_properties(size=2.0)
+            builder.set_arrow_properties(
+                size=annotation_data.get("text_height", 3.0) * 2.0 / 3.0
+            )
             builder.add_leader_line(
                 (
                     mleader.ConnectionSide.left
