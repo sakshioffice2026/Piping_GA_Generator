@@ -2,6 +2,8 @@ import re
 import zlib
 
 import ezdxf
+from ezdxf.math import Vec2
+from ezdxf.render import mleader
 
 
 class DXFExporter:
@@ -127,31 +129,42 @@ class DXFExporter:
         )
 
     def export_annotations(self, annotation_data):
-        """Draw line labels and their leader lines."""
+        """Draw each line number as one MLEADER (arrow at pipe + number)."""
         if self.doc is None:
             self.create_document()
 
         for annotation in annotation_data.get(
             "annotations", []
         ):
-            start = annotation["leader_start"]
+            anchor = annotation["leader_start"]
             end = annotation["leader_end"]
-            label_position = annotation["label_position"]
             line_number = annotation["line_number"]
 
-            self.msp.add_line(
-                start,
-                end,
-                dxfattribs={"layer": "GA-LEADERS"}
+            on_left = anchor[0] < end[0]
+
+            builder = self.msp.add_multileader_mtext("Standard")
+            builder.set_content(
+                str(line_number),
+                char_height=3.0,
+                alignment=(
+                    mleader.TextAlignment.left
+                    if on_left
+                    else mleader.TextAlignment.right
+                ),
+            )
+            builder.set_arrow_properties(size=2.0)
+            builder.add_leader_line(
+                (
+                    mleader.ConnectionSide.left
+                    if on_left
+                    else mleader.ConnectionSide.right
+                ),
+                [Vec2(anchor[0], anchor[1])],
             )
 
-            self.msp.add_text(
-                line_number,
-                dxfattribs={
-                    "layer": "GA-TEXT",
-                    "height": 3.0
-                }
-            ).set_placement(label_position)
+            builder.build(insert=Vec2(end[0], end[1]))
+            builder.multileader.dxf.layer = "GA-LEADERS"
+            builder.multileader.dxf.has_text_frame = 1
 
     def add_view_title(self, view_name, area):
         """Add the title above each projected view."""
