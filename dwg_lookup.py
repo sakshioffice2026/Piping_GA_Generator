@@ -4,6 +4,11 @@ Maps an ISO line label (model line name) to the DWG NUMBER in
 lines_spec.xlsx, sheet "PIPE LINE SUMMARY" (column I).
 
 Put lines_spec.xlsx in the project folder (next to this file).
+
+Drawing file names: the finished per-line isometric DXFs are read from the
+folder D:\\dxf (or a folder "dxf" next to this file). The DWG number written
+in each drawing's title block (50_xxx_xxxxx) links the drawing to its line,
+so get_name() returns the drawing file name (without .dxf).
 """
 
 import os
@@ -12,6 +17,10 @@ import difflib
 import warnings
 
 import openpyxl
+
+DRAWING_DIRS = (r"D:\dxf", "dxf")     # "dxf" is relative to this file
+DWG_PATTERN = re.compile(r"50_\d{3}_\d{5}")
+_DRAWING_CACHE = {}
 
 SHEET_NAME = "PIPE LINE SUMMARY"
 NAME_COL = 1     # column A
@@ -108,9 +117,68 @@ def _norm(text):
     return re.sub(r"[^A-Z0-9]", "", str(text).upper())
 
 
+def _texts_of(entities):
+    """Yield every text string found in a DXF entity list."""
+    for e in entities:
+        kind = e.dxftype()
+        if kind == "TEXT":
+            yield e.dxf.text
+        elif kind == "MTEXT":
+            yield e.text
+        elif kind == "INSERT":
+            for a in e.attribs:
+                yield a.dxf.text
+        elif kind == "ATTDEF":
+            yield e.dxf.text
+
+
+def _scan_drawings(folder, known):
+    """{dwg number: drawing file name} for every DXF in the folder."""
+    key = (folder, tuple(sorted(known)))
+    if key in _DRAWING_CACHE:
+        return _DRAWING_CACHE[key]
+
+    import ezdxf
+
+    found = {}
+    for file_name in sorted(os.listdir(folder)):
+        if not file_name.lower().endswith(".dxf"):
+            continue
+        stem = os.path.splitext(file_name)[0]
+        path = os.path.join(folder, file_name)
+
+        number = None
+        try:
+            doc = ezdxf.readfile(path)
+            sources = [layout for layout in doc.layouts]
+            sources += [block for block in doc.blocks]
+            candidates = []
+            for source in sources:
+                for text in _texts_of(source):
+                    candidates += DWG_PATTERN.findall(text or "")
+            for c in candidates:
+                if c in known:
+                    number = c
+                    break
+            if number is None and candidates:
+                number = candidates[0]
+        except Exception:
+            pass
+
+        if number is None:
+            m = DWG_PATTERN.search(stem)
+            number = m.group(0) if m else None
+
+        if number and number not in found:
+            found[number] = stem
+
+    _DRAWING_CACHE[key] = found
+    return found
+
+
 class DwgLookup:
 
-    def __init__(self, xlsx_path=None):
+    def __init__(self, xlsx_path=None, drawings_dir=None):
         if xlsx_path is None:
             xlsx_path = os.path.join(
                 os.path.dirname(os.path.abspath(__file__)),
@@ -141,6 +209,25 @@ class DwgLookup:
                 self.available = True
 
         self.keys = {_norm(k): v for k, v in ROW_MAP.items()}
+
+        self.name_by_dwg = {}
+        folders = [drawings_dir] if drawings_dir else [
+            DRAWING_DIRS[0],
+            os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                         DRAWING_DIRS[1]),
+        ]
+        for folder in folders:
+            if folder and os.path.isdir(folder):
+                try:
+                    self.name_by_dwg.update(
+                        _scan_drawings(folder, set(self.dwg_by_row.values()))
+                    )
+                except Exception:
+                    pass
+
+    def get_name(self, label):
+        """Drawing file name (no .dxf) of the line's isometric, '' if none."""
+        return self.name_by_dwg.get(self.get(label), "")
 
     def get(self, label):
         """DWG NUMBER for an ISO label ('' if not found)."""

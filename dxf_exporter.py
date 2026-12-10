@@ -315,16 +315,23 @@ class DXFExporter:
         """
         Draw the line list as a ruled table beside a view.
 
-        legend rows: (number, name) or (number, name, excel_line_number)
-        Columns: NO | LINE NAME | EXCEL LINE NUMBER
+        legend rows: (number, name)
+                  or (number, name, dwg_number)
+                  or (number, name, dwg_number, drawing_name)
+        Columns: NO | LINE NAME | DWG NUMBER
+        A row with a drawing name is two text lines high: the line name
+        above and the drawing name below, both in the LINE NAME column.
+        The DWG NUMBER column shows only the number.
         """
         if self.doc is None:
             self.create_document()
 
         w_no = 8.0
-        w_name = 62.0
-        row_h = 3.5
+        w_name = 70.0
+        row_single = 3.5
+        row_double = 6.5
         text_h = 1.6
+        sub_h = 1.4
 
         def line(x1, y1, x2, y2):
             self.msp.add_line(
@@ -341,51 +348,80 @@ class DXFExporter:
                 }
             ).set_placement((x, y))
 
+        def row_height(row):
+            return row_double if len(row) > 3 and row[3] else row_single
+
         self.msp.add_text(
             title,
             dxfattribs={"layer": "GA-TEXT", "height": 4.0}
         ).set_placement((x_left, y_top))
 
         table_top = y_top - 6.0
-        rows_per_col = max(1, int((table_top - y_bottom) / row_h) - 1)
+        available = table_top - y_bottom
+
+        # split the rows into columns that fit the available height
+        columns = []
+        current = []
+        used = row_single
+        for row in legend:
+            h = row_height(row)
+            if current and used + h > available:
+                columns.append(current)
+                current = []
+                used = row_single
+            current.append(row)
+            used += h
+        if current:
+            columns.append(current)
 
         x = x_left
-        index = 0
-        total = len(legend)
+        x_dwg = w_no + w_name
 
-        while index < total:
+        for chunk in columns:
 
-            chunk = legend[index:index + rows_per_col]
-            n_rows = len(chunk) + 1
-            table_bottom = table_top - n_rows * row_h
+            y = table_top
+            line(x, y, x + column_width, y)
 
-            text("NO", x + 1.0, table_top - row_h + 1.0, text_h)
-            text("LINE NAME", x + w_no + 1.0, table_top - row_h + 1.0, text_h)
-            text("EXCEL LINE NO.", x + w_no + w_name + 1.0,
-                 table_top - row_h + 1.0, text_h)
+            # header row
+            text("NO", x + 1.0, y - row_single + 1.0, text_h)
+            text("LINE NAME", x + w_no + 1.0, y - row_single + 1.0, text_h)
+            text("DWG NUMBER", x + x_dwg + 1.0,
+                 y - row_single + 1.0, text_h)
+            y -= row_single
+            line(x, y, x + column_width, y)
 
-            for r in range(n_rows + 1):
-                yy = table_top - r * row_h
-                line(x, yy, x + column_width, yy)
+            # data rows
+            for row in chunk:
+                number = row[0]
+                name = row[1]
+                dwg = row[2] if len(row) > 2 else ""
+                dname = row[3] if len(row) > 3 else ""
 
+                h = row_height(row)
+                y_next = y - h
+                mid = y_next + (h - text_h) / 2.0
+
+                text(number, x + 1.0, mid, text_h)
+                text(dwg, x + x_dwg + 1.0, mid, text_h)
+
+                if dname:
+                    text(name, x + w_no + 1.0, y_next + 3.7, text_h)
+                    text(dname, x + w_no + 1.0, y_next + 1.0, sub_h)
+                else:
+                    text(name, x + w_no + 1.0, mid, text_h)
+
+                line(x, y_next, x + column_width, y_next)
+                y = y_next
+
+            # vertical lines
             for xx in (
                 x,
                 x + w_no,
-                x + w_no + w_name,
+                x + x_dwg,
                 x + column_width
             ):
-                line(xx, table_top, xx, table_bottom)
+                line(xx, table_top, xx, y)
 
-            for r, row in enumerate(chunk, start=1):
-                number = row[0]
-                name = row[1]
-                xls = row[2] if len(row) > 2 else ""
-                ty = table_top - (r + 1) * row_h + 1.0
-                text(number, x + 1.0, ty, text_h)
-                text(name, x + w_no + 1.0, ty, text_h)
-                text(xls, x + w_no + w_name + 1.0, ty, text_h)
-
-            index += rows_per_col
             x += column_width + 5.0
 
     def save(self, file_path):

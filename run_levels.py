@@ -41,7 +41,7 @@ def write_sheet(view_data, title, file_path, numbered=False):
         from dwg_lookup import DwgLookup
         dwg = DwgLookup()
         legend_rows = [
-            (number, name, dwg.get(name))
+            (number, name, dwg.get(name), dwg.get_name(name))
             for number, name in annotations["legend"]
         ]
         area = main_view["area"]
