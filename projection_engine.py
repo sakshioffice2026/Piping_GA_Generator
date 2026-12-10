@@ -1,3 +1,5 @@
+import math
+
 
 class ProjectionEngine:
 
@@ -10,16 +12,26 @@ class ProjectionEngine:
     def __init__(self):
         self.projected_data = {}
 
+    def iso_point(self, point):
+        """Isometric projection, Z up. All three axes are drawn at true length."""
+
+        x = float(point[0])
+        y = float(point[1])
+        z = float(point[2])
+
+        u = (x - y) * math.cos(math.radians(30.0))
+        v = z + (x + y) * math.sin(math.radians(30.0))
+
+        return (u, v)
+
     def project(self, line_geometry, view="PLAN"):
 
         view = view.upper()
 
-        if view not in self.VIEW_AXES:
+        if view != "ISO" and view not in self.VIEW_AXES:
             raise ValueError(
-                "Invalid view. Use PLAN, FRONT or SIDE."
+                "Invalid view. Use PLAN, FRONT, SIDE or ISO."
             )
-
-        axis_x, axis_y = self.VIEW_AXES[view]
 
         self.projected_data = {}
 
@@ -32,10 +44,18 @@ class ProjectionEngine:
 
             for point in vertices_3d:
 
-                vertices_2d.append((
-                    float(point[axis_x]),
-                    float(point[axis_y])
-                ))
+                if view == "ISO":
+
+                    vertices_2d.append(self.iso_point(point))
+
+                else:
+
+                    axis_x, axis_y = self.VIEW_AXES[view]
+
+                    vertices_2d.append((
+                        float(point[axis_x]),
+                        float(point[axis_y])
+                    ))
 
             projected_edges = []
 
@@ -90,7 +110,8 @@ class ProjectionEngine:
         return {
             "PLAN": self.project(line_geometry, "PLAN"),
             "FRONT": self.project(line_geometry, "FRONT"),
-            "SIDE": self.project(line_geometry, "SIDE")
+            "SIDE": self.project(line_geometry, "SIDE"),
+            "ISO": self.project(line_geometry, "ISO")
         }
 
     def get_summary(self):

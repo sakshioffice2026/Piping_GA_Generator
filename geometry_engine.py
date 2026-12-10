@@ -1,127 +1,178 @@
+"""
+geometry_engine.py - converts a LoadedModel (from fbx_loader.py) into clean
+drawing edges per piping line.
 
-import math
+Only FEATURE edges are kept (boundary edges and edges where adjacent
+triangles differ by more than FEATURE_ANGLE_DEG). Flat triangulation
+diagonals and smooth cylinder facets are dropped.
+
+Pipe geometry and support geometry are kept separately.
+
+Test from PowerShell:
+    python geometry_engine.py "D:\\path\\to\\model.fbx"
+"""
+
+import sys
+import time
+
+import numpy as np
+
+FEATURE_ANGLE_DEG = 30.0
+
+
+def feature_edges(vertices, triangles, angle_deg):
+    """Return (E, 2) int array of feature edges (indices into vertices)."""
+    empty = np.zeros((0, 2), dtype=np.int64)
+
+    if len(triangles) == 0 or len(vertices) == 0:
+        return empty
+
+    tris = triangles.astype(np.int64)
+    count_v = len(vertices)
+
+    v0 = vertices[tris[:, 0]]
+    v1 = vertices[tris[:, 1]]
+    v2 = vertices[tris[:, 2]]
+
+    normals = np.cross(v1 - v0, v2 - v0)
+    lengths = np.linalg.norm(normals, axis=1)
+    good = lengths > 1e-12
+    normals[good] /= lengths[good][:, None]
+
+    face_count = len(tris)
+
+    all_edges = np.concatenate(
+        [tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]], axis=0
+    )
+    face_ids = np.tile(np.arange(face_count), 3)
+
+    all_edges.sort(axis=1)
+
+    keep = all_edges[:, 0] != all_edges[:, 1]
+    all_edges = all_edges[keep]
+    face_ids = face_ids[keep]
+
+    if len(all_edges) == 0:
+        return empty
+
+    keys = all_edges[:, 0] * count_v + all_edges[:, 1]
+    order = np.argsort(keys, kind="stable")
+
+    keys_sorted = keys[order]
+    edges_sorted = all_edges[order]
+    faces_sorted = face_ids[order]
+
+    _, start, counts = np.unique(
+        keys_sorted, return_index=True, return_counts=True
+    )
+
+    unique_edges = edges_sorted[start]
+
+    result = []
+
+    # Boundary edges (used by one triangle).
+    boundary = counts == 1
+    result.append(unique_edges[boundary])
+
+    # Non-manifold edges (used by more than two triangles).
+    non_manifold = counts > 2
+    result.append(unique_edges[non_manifold])
+
+    # Shared edges: keep only if the angle between faces is large enough.
+    two = counts == 2
+    first = start[two]
+    f1 = faces_sorted[first]
+    f2 = faces_sorted[first + 1]
+
+    dots = np.einsum("ij,ij->i", normals[f1], normals[f2])
+    sharp = dots < np.cos(np.radians(angle_deg))
+    result.append(unique_edges[two][sharp])
+
+    return np.concatenate(result, axis=0)
 
 
 class GeometryEngine:
 
-    def __init__(self):
+    def __init__(self, feature_angle=FEATURE_ANGLE_DEG):
+
+        self.feature_angle = feature_angle
+        self.line_geometry = {}
+        self.errors = []
+
+    def extract(self, model):
+        """model is a fbx_loader.LoadedModel."""
 
         self.line_geometry = {}
         self.errors = []
 
-    def extract(self, detected_lines):
+        for line in model.lines:
 
-        self.line_geometry = {}
-        self.errors = []
+            vertices, edges = self._collect(line.parts)
+            sup_vertices, sup_edges = self._collect(line.support_parts)
 
-        lines = detected_lines.get("lines", {})
-
-        for line_number, line_data in lines.items():
-
-            line_vertices = []
-            line_edges = []
-
-            for obj in line_data.get("objects", []):
-
-                if getattr(obj, "object_type", "") != "MESH":
-                    continue
-
-                try:
-
-                    vertices = obj.vertices
-                    triangles = obj.triangles
-
-                    offset = len(line_vertices)
-
-                    # Store vertices.
-                    for vertex in vertices:
-
-                        point = (
-                            float(vertex[0]),
-                            float(vertex[1]),
-                            float(vertex[2])
-                        )
-
-                        line_vertices.append(point)
-
-                    # Extract unique triangle edges.
-                    for triangle in triangles:
-
-                        if len(triangle) < 3:
-                            continue
-
-                        a, b, c = triangle[:3]
-
-                        edges = [
-                            (a, b),
-                            (b, c),
-                            (c, a)
-                        ]
-
-                        for start, end in edges:
-
-                            start = int(start) + offset
-                            end = int(end) + offset
-
-                            if start == end:
-                                continue
-
-                            line_edges.append(
-                                (start, end)
-                            )
-
-                except Exception as exc:
-
-                    self.errors.append(
-                        f"{obj.name}: {exc}"
-                    )
-
-            # Remove duplicate edges.
-            unique_edges = set()
-
-            for start, end in line_edges:
-
-                edge = tuple(sorted((start, end)))
-                unique_edges.add(edge)
-
-            line_edges = sorted(unique_edges)
-
-            bounds = self.calculate_bounds(
-                line_vertices
-            )
-
-            self.line_geometry[line_number] = {
-                "line_number": line_number,
-                "vertices": line_vertices,
-                "edges": line_edges,
-                "bounds": bounds,
-                "vertex_count": len(line_vertices),
-                "edge_count": len(line_edges)
+            self.line_geometry[line.name] = {
+                "line_number": line.name,
+                "vertices": [tuple(p) for p in vertices.tolist()],
+                "edges": [tuple(e) for e in edges.tolist()],
+                "support_vertices": [tuple(p) for p in sup_vertices.tolist()],
+                "support_edges": [tuple(e) for e in sup_edges.tolist()],
+                "bounds": self.calculate_bounds(vertices),
+                "vertex_count": len(vertices),
+                "edge_count": len(edges),
+                "support_edge_count": len(sup_edges),
             }
 
         return self.line_geometry
 
+    def _collect(self, parts):
+        """Merge feature edges of all parts into one vertex/edge set."""
+
+        all_vertices = []
+        all_edges = []
+        offset = 0
+
+        for part in parts:
+
+            try:
+                edges = feature_edges(
+                    part.vertices, part.triangles, self.feature_angle
+                )
+
+                if len(edges) == 0:
+                    continue
+
+                used = np.unique(edges.ravel())
+                remap = np.full(len(part.vertices), -1, dtype=np.int64)
+                remap[used] = np.arange(len(used))
+
+                all_vertices.append(part.vertices[used])
+                all_edges.append(remap[edges] + offset)
+                offset += len(used)
+
+            except Exception as exc:
+                self.errors.append(f"{part.name}: {exc}")
+
+        if not all_vertices:
+            return (
+                np.zeros((0, 3), dtype=np.float64),
+                np.zeros((0, 2), dtype=np.int64),
+            )
+
+        return np.vstack(all_vertices), np.vstack(all_edges)
+
     def calculate_bounds(self, vertices):
 
-        if not vertices:
+        if vertices is None or len(vertices) == 0:
             return None
 
-        min_x = min(p[0] for p in vertices)
-        min_y = min(p[1] for p in vertices)
-        min_z = min(p[2] for p in vertices)
-
-        max_x = max(p[0] for p in vertices)
-        max_y = max(p[1] for p in vertices)
-        max_z = max(p[2] for p in vertices)
+        arr = np.asarray(vertices, dtype=np.float64)
+        mn = arr.min(axis=0)
+        mx = arr.max(axis=0)
 
         return {
-            "min": (min_x, min_y, min_z),
-            "max": (max_x, max_y, max_z),
-            "size": (
-                max_x - min_x,
-                max_y - min_y,
-                max_z - min_z
-            )
+            "min": tuple(float(x) for x in mn),
+            "max": tuple(float(x) for x in mx),
+            "size": tuple(float(x) for x in (mx - mn)),
         }
 
     def get_summary(self):
@@ -133,7 +184,8 @@ class GeometryEngine:
             summary[line_number] = {
                 "vertices": data["vertex_count"],
                 "edges": data["edge_count"],
-                "bounds": data["bounds"]
+                "support_edges": data["support_edge_count"],
+                "bounds": data["bounds"],
             }
 
         return summary
@@ -141,14 +193,18 @@ class GeometryEngine:
     def print_summary(self):
 
         print("\n3D GEOMETRY EXTRACTION")
-        print("=" * 45)
+        print("=" * 72)
+        print(f"{'LINE':50} {'verts':>7} {'edges':>7} {'supp.e':>7}")
+        print("-" * 72)
 
         for line_number, data in self.line_geometry.items():
 
-            print(f"\nLine: {line_number}")
-            print(f"Vertices: {data['vertex_count']}")
-            print(f"Edges: {data['edge_count']}")
-            print(f"Bounds: {data['bounds']}")
+            print(
+                f"{line_number[:50]:50} "
+                f"{data['vertex_count']:7} "
+                f"{data['edge_count']:7} "
+                f"{data['support_edge_count']:7}"
+            )
 
         if self.errors:
 
@@ -156,3 +212,36 @@ class GeometryEngine:
 
             for error in self.errors:
                 print(error)
+
+
+def _main():
+
+    if len(sys.argv) < 2:
+        print('Usage: python geometry_engine.py "path\\to\\model.fbx"')
+        sys.exit(1)
+
+    from fbx_loader import FBXLoader
+
+    model = FBXLoader().load(sys.argv[1])
+
+    started = time.time()
+    engine = GeometryEngine()
+    engine.extract(model)
+    elapsed = time.time() - started
+
+    engine.print_summary()
+
+    total_edges = sum(d["edge_count"] for d in engine.line_geometry.values())
+    total_tris = sum(
+        len(p.triangles) for l in model.lines for p in l.parts
+    )
+
+    print("")
+    print(f"Triangles in pipe parts : {total_tris}")
+    print(f"Feature edges kept      : {total_edges}")
+    print(f"Errors                  : {len(engine.errors)}")
+    print(f"Extraction seconds      : {elapsed:.1f}")
+
+
+if __name__ == "__main__":
+    _main()
