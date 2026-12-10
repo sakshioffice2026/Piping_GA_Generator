@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Piping GA Generator</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+:root{
+  --sheet:#e8ecee; --paper:#f7f8f7; --ink:#14212b; --line:#2b4a5e; --muted:#5d6e7a;
+  --rule:#b9c4cb; --dim:#c8352b; --ok:#2e7d4f;
+  --head:"Barlow Condensed","Arial Narrow",sans-serif;
+  --body:"Barlow","Segoe UI",Arial,sans-serif;
+  --mono:"JetBrains Mono",Consolas,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:var(--sheet);color:var(--ink);font-family:var(--body);font-size:15px;line-height:1.45}
+.frame{max-width:1280px;margin:20px auto;border:2px solid var(--ink);background:var(--paper);display:grid;grid-template-columns:380px 1fr;grid-template-rows:auto 1fr auto}
+.titleblock{grid-column:1/-1;display:grid;grid-template-columns:2fr 1.4fr 1fr 0.7fr;border-bottom:2px solid var(--ink)}
+.titleblock>div{padding:10px 16px;border-right:1px solid var(--ink);min-width:0}
+.titleblock>div:last-child{border-right:0}
+.titleblock small{display:block;color:var(--muted);font-size:12px}
+.titleblock h1{font-family:var(--head);font-size:30px;font-weight:700;letter-spacing:.02em;line-height:1.1}
+.titleblock b{font-family:var(--mono);font-weight:400;font-size:13px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.side{border-right:2px solid var(--ink);padding:0;display:flex;flex-direction:column}
+.step{padding:18px 20px;border-bottom:1px solid var(--rule)}
+.step h2{font-family:var(--head);font-size:21px;font-weight:600;margin-bottom:10px}
+.step h2 span{color:var(--muted);font-weight:500;font-size:15px;margin-left:6px}
+label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
+input[type=text]{display:block;width:100%;min-width:0;border:1px solid var(--line);background:#fff;padding:8px 10px;font:13px var(--mono);color:var(--ink);border-radius:2px;text-overflow:ellipsis}
+input[type=text]:focus,button:focus-visible{outline:3px solid var(--dim);outline-offset:1px}
+button{font:600 15px var(--body);padding:9px 14px;border:1px solid var(--ink);background:var(--paper);color:var(--ink);cursor:pointer;border-radius:2px}
+button:hover{background:#fff}
+button.locate{width:100%;padding:11px;border-style:dashed;border-width:2px;font-size:16px}
+button.main{background:var(--ink);color:#fff;width:100%;padding:12px;font-family:var(--head);font-size:19px;letter-spacing:.03em}
+button.main:hover{background:var(--line)}
+button:disabled{opacity:.4;cursor:not-allowed}
+.hint{font-size:12.5px;color:var(--muted);margin-top:6px}
+.bar{height:6px;background:var(--rule);margin-top:12px}
+.bar i{display:block;height:100%;width:0;background:var(--dim);transition:width .25s}
+.bar.done i{background:var(--ok)}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);margin-top:12px;border:1px solid var(--rule)}
+.stats div{padding:8px 10px;border-right:1px solid var(--rule)}
+.stats div:last-child{border-right:0}
+.stats b{display:block;font:700 22px var(--head)}
+.stats small{font-size:12px;color:var(--muted)}
+.draw{padding:22px;display:flex;flex-direction:column;gap:14px;min-width:0}
+.sheet{flex:1;min-height:420px;border:1px solid var(--ink);background:#fff;position:relative;display:grid;grid-template-columns:1.4fr 1fr;grid-template-rows:1fr 1fr;gap:0}
+.view{border:1px solid var(--rule);margin:14px;position:relative;display:flex;align-items:center;justify-content:center;color:var(--rule);font:600 22px var(--head);letter-spacing:.05em;min-height:0;min-width:0}
+.view.plan{grid-row:1/3}
+.view em{position:absolute;left:8px;top:6px;font:500 14px var(--head);color:var(--muted);font-style:normal;z-index:2}
+.view img{display:none;position:absolute;left:10px;top:28px;width:calc(100% - 20px);height:calc(100% - 52px);object-fit:contain}
+.view.has{border-color:var(--line)}
+.view.has img{display:block}
+.view.has .big{display:none}
+.dimline{position:absolute;left:14px;right:14px;bottom:8px;height:10px;border-left:1px solid var(--dim);border-right:1px solid var(--dim)}
+.dimline::after{content:"";position:absolute;left:0;right:0;top:50%;border-top:1px solid var(--dim)}
+.sheetlabel{position:absolute;right:16px;top:-22px;font:12px var(--mono);color:var(--muted)}
+.log{background:var(--ink);color:#cfe0ea;font:13px var(--mono);height:150px;overflow:auto;padding:10px 12px;border-radius:2px;white-space:pre-wrap}
+.log .err{color:#ff9d94}
+.foot{grid-column:1/-1;border-top:2px solid var(--ink);padding:8px 16px;display:flex;justify-content:space-between;font-size:13px;color:var(--muted)}
+.status.ok{color:var(--ok);font-weight:600}
+@media(max-width:900px){.frame{grid-template-columns:1fr;margin:0}.side{border-right:0;border-bottom:2px solid var(--ink)}.titleblock{grid-template-columns:1fr 1fr}.sheet{grid-template-columns:1fr;grid-template-rows:repeat(3,260px)}.view.plan{grid-row:auto}}
+@media(prefers-reduced-motion:reduce){.bar i{transition:none}}
+</style>
+</head>
+<body>
+<div class="frame">
+
+  <header class="titleblock">
+    <div><small>Application</small><h1>Piping General Arrangement Generator</h1></div>
+    <div><small>Input</small><b id="tbFile" title="">no model</b></div>
+    <div><small>Sheet</small><b>PLAN / FRONT / SIDE</b></div>
+    <div><small>Status</small><b id="tbStatus">idle</b></div>
+  </header>
+
+  <aside class="side">
+    <section class="step">
+      <h2>3D Model <span>FBX</span></h2>
+      <button type="button" class="locate" id="locate">Locate FBX File</button>
+      <input type="file" id="picker" accept=".fbx" hidden>
+      <label for="fbx">Selected file</label>
+      <input type="text" id="fbx" placeholder="No file selected" readonly>
+      <button type="button" class="main" id="load" style="margin-top:12px" disabled>Load FBX Model</button>
+      <div class="bar" id="barWrap"><i id="bar"></i></div>
+      <div class="stats">
+        <div><b id="sLines">-</b><small>Piping lines</small></div>
+        <div><b id="sPipe">-</b><small>Pipe parts</small></div>
+        <div><b id="sSupp">-</b><small>Supports</small></div>
+      </div>
+    </section>
+
+    <section class="step">
+      <h2>Level Plans <span>metres</span></h2>
+      <label for="cuts">Cut elevations, comma separated</label>
+      <input type="text" id="cuts" value="2.5, 3.1">
+      <p class="hint">Leave empty for no level plans.</p>
+    </section>
+
+    <section class="step">
+      <h2>Drawing Output</h2>
+      <label for="out">Output folder</label>
+      <input type="text" id="out" value="D:\Piping_GA_Generator\output">
+      <button type="button" class="main" id="gen" style="margin-top:12px" disabled>Generate Piping GA</button>
+    </section>
+  </aside>
+
+  <main class="draw">
+    <div class="sheet" aria-label="GA sheet preview">
+      <div class="view plan" data-view="PLAN"><em>PLAN</em><span class="big">PLAN</span><img alt="Plan view"><span class="dimline"></span></div>
+      <div class="view front" data-view="FRONT"><em>FRONT</em><span class="big">FRONT</span><img alt="Front view"><span class="dimline"></span></div>
+      <div class="view side2" data-view="SIDE"><em>SIDE</em><span class="big">SIDE</span><img alt="Side view"><span class="dimline"></span></div>
+      <span class="sheetlabel" id="sheetLabel">awaiting model</span>
+    </div>
+    <div class="log" id="log" role="log">Ready.</div>
+  </main>
+
+  <footer class="foot"><span>Output format: DXF</span><span class="status" id="foot">Load a model to begin</span></footer>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let timer = null;
+let modelLoaded = false;
+let serverPath = "";
+let shownPreview = 0;
+
+const setBusy = busy => {
+  $("locate").disabled = busy;
+  $("load").disabled = busy || !serverPath;
+  $("gen").disabled = busy || !modelLoaded;
+};
+
+const clearPreview = () => {
+  shownPreview = 0;
+  document.querySelectorAll(".view").forEach(v => {
+    v.classList.remove("has");
+    v.querySelector("img").removeAttribute("src");
+  });
+};
+
+const showPreview = stamp => {
+  shownPreview = stamp;
+  document.querySelectorAll(".view").forEach(v => {
+    const img = v.querySelector("img");
+    img.onload = () => v.classList.add("has");
+    img.src = "/api/preview?view=" + v.dataset.view + "&v=" + stamp;
+  });
+};
+
+const showLog = (lines, error) => {
+  const l = $("log");
+  l.textContent = lines.length ? lines.join("\n") : "Ready.";
+  if (error) {
+    const e = document.createElement("div");
+    e.className = "err"; e.textContent = "\n" + error;
+    l.appendChild(e);
+  }
+  l.scrollTop = l.scrollHeight;
+};
+
+const api = async (url, body) => {
+  const r = await fetch(url, body ? {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+  } : undefined);
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || "Request failed");
+  return j;
+};
+
+const render = s => {
+  $("bar").style.width = s.progress + "%";
+  $("barWrap").classList.toggle("done", s.state === "loaded" || s.state === "done");
+  $("tbStatus").textContent = s.state;
+  const v = x => x === null ? "-" : x;
+  $("sLines").textContent = v(s.stats.lines);
+  $("sPipe").textContent = v(s.stats.pipe_parts);
+  $("sSupp").textContent = v(s.stats.support_parts);
+
+  const lines = s.log.slice();
+  if (s.state === "done") s.files.forEach(f => lines.push("Written: " + f));
+  showLog(lines, s.error);
+
+  if (s.preview && s.preview !== shownPreview) showPreview(s.preview);
+
+  if (s.state === "loaded" || s.state === "done") modelLoaded = true;
+  if (s.state === "error") $("foot").textContent = "Error";
+  if (s.state === "loaded") { $("foot").textContent = "Model loaded"; $("foot").classList.add("ok"); }
+  if (s.state === "generating") $("sheetLabel").textContent = "generating";
+  if (s.state === "done") {
+    $("foot").textContent = "Drawings written";
+    $("sheetLabel").textContent = s.files.length + " DXF files";
+  }
+  const busy = s.state === "loading" || s.state === "generating";
+  setBusy(busy);
+  if (!busy && timer) { clearInterval(timer); timer = null; }
+};
+
+const poll = () => {
+  if (timer) return;
+  timer = setInterval(async () => {
+    try { render(await api("/api/status")); } catch (e) { showLog(["Server not reachable: " + e.message]); }
+  }, 500);
+};
+
+const startLoad = async () => {
+  modelLoaded = false;
+  clearPreview();
+  $("sheetLabel").textContent = "awaiting model";
+  setBusy(true);
+  try { await api("/api/load", { path: serverPath }); poll(); }
+  catch (e) { showLog([e.message]); setBusy(false); }
+};
+
+$("locate").onclick = () => $("picker").click();
+
+$("picker").onchange = e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  if (!f.name.toLowerCase().endsWith(".fbx")) { showLog(["Select an .fbx file."]); return; }
+
+  $("fbx").value = f.name;
+  $("tbFile").textContent = f.name; $("tbFile").title = f.name;
+  serverPath = ""; modelLoaded = false;
+  clearPreview();
+  $("barWrap").classList.remove("done");
+  $("tbStatus").textContent = "uploading";
+  showLog(["Uploading " + f.name + " (" + (f.size / 1048576).toFixed(1) + " MB)..."]);
+  setBusy(true);
+
+  const x = new XMLHttpRequest();
+  x.open("POST", "/api/upload?name=" + encodeURIComponent(f.name));
+  x.upload.onprogress = ev => {
+    if (ev.lengthComputable) $("bar").style.width = Math.round(ev.loaded / ev.total * 100) + "%";
+  };
+  x.onload = () => {
+    let j = {};
+    try { j = JSON.parse(x.responseText); } catch (err) {}
+    if (x.status === 200 && j.path) {
+      serverPath = j.path;
+      showLog(["Upload complete.", "Stored: " + j.path]);
+      startLoad();
+    } else {
+      showLog([j.error || "Upload failed."]);
+      $("tbStatus").textContent = "error";
+      setBusy(false);
+    }
+  };
+  x.onerror = () => { showLog(["Server not reachable. Is server.py running?"]); $("tbStatus").textContent = "error"; setBusy(false); };
+  x.send(f);
+  e.target.value = "";
+};
+
+$("load").onclick = () => { if (serverPath) startLoad(); };
+
+$("gen").onclick = async () => {
+  const cuts = $("cuts").value.split(",").map(s => s.trim()).filter(Boolean);
+  if (cuts.some(c => isNaN(Number(c)))) { showLog(["Invalid cut elevation."]); return; }
+  clearPreview();
+  $("sheetLabel").textContent = "generating";
+  setBusy(true);
+  try { await api("/api/generate", { out: $("out").value.trim(), cuts: cuts.map(Number) }); poll(); }
+  catch (e) { showLog([e.message]); setBusy(false); }
+};
+</script>
+</body>
+</html>
