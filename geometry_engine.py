@@ -18,6 +18,7 @@ import time
 import numpy as np
 
 FEATURE_ANGLE_DEG = 30.0
+STRUCTURE_COMPONENT = "ACPPSTRUCTUREBEAM"   # steel members are drawn as centre-lines
 
 
 def feature_edges(vertices, triangles, angle_deg):
@@ -134,6 +135,15 @@ class GeometryEngine:
         for part in parts:
 
             try:
+                if part.component == STRUCTURE_COMPONENT:
+                    start, end = self._centreline(part.vertices)
+                    if start is None:
+                        continue
+                    all_vertices.append(np.array([start, end]))
+                    all_edges.append(np.array([[offset, offset + 1]]))
+                    offset += 2
+                    continue
+
                 edges = feature_edges(
                     part.vertices, part.triangles, self.feature_angle
                 )
@@ -159,6 +169,27 @@ class GeometryEngine:
             )
 
         return np.vstack(all_vertices), np.vstack(all_edges)
+
+    def _centreline(self, vertices):
+        """Axis of a steel member: (start, end) or (None, None)."""
+
+        if vertices is None or len(vertices) < 2:
+            return None, None
+
+        centre = vertices.mean(axis=0)
+        shifted = vertices - centre
+
+        _, _, vt = np.linalg.svd(shifted, full_matrices=False)
+        axis = vt[0]
+
+        t = shifted @ axis
+        start = centre + axis * t.min()
+        end = centre + axis * t.max()
+
+        if np.linalg.norm(end - start) < 1e-6:
+            return None, None
+
+        return start, end
 
     def calculate_bounds(self, vertices):
 

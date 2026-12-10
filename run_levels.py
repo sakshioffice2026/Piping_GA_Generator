@@ -38,9 +38,15 @@ def write_sheet(view_data, title, file_path, numbered=False):
     exporter.export_annotations(annotations)
 
     if numbered and annotations["legend"]:
+        from dwg_lookup import DwgLookup
+        dwg = DwgLookup()
+        legend_rows = [
+            (number, name, dwg.get(name))
+            for number, name in annotations["legend"]
+        ]
         area = main_view["area"]
         exporter.export_legend(
-            annotations["legend"],
+            legend_rows,
             area["x"] + area["width"] + 10.0,
             ga.sheet_height - ga.margin - 15.0,
             ga.margin + 50.0
@@ -110,7 +116,9 @@ def main():
 
         title = f"PLAN - {level['name']} ({level['label']})"
 
-        scale, edges = write_sheet(plan, title, file_path)
+        scale, edges = write_sheet(
+            plan, title, file_path, numbered=True
+        )
         results.append((file_path, scale, edges))
 
     print("Writing isometric view...")

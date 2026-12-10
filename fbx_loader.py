@@ -8,7 +8,9 @@ Rules (derived from the real plant model):
   * A top-level group whose name ends with "_Supports" / "_Support" is a
     SUPPORT group. It is attached to the line with the same name (without the suffix).
   * The catch-all group "0" is NOT a line. Its parts go to LoadedModel.unassigned_parts.
-  * Everything else (structure, ducts, cameras...) is skipped for now.
+  * The groups "PIPE RACK" and "A-COLS" are loaded as pseudo lines "PIPE RACK" and "COLUMNS".
+  * The floor slab (largest thin solid of group "0") is loaded as a pseudo line "FLOOR".
+  * Everything else (ducts, cameras...) is skipped for now.
 
 All vertices are returned in WORLD space, in the file's own units
 (see LoadedModel.unit_meters; 0.001 means millimetres).
@@ -28,6 +30,14 @@ SUPPORT_SUFFIXES = ("_supports", "_support")
 PIPE_COMPONENT_PREFIXES = ("acpppipe", "acppconnector")   # ACPPPIPE, ACPPPIPEINLINEASSET, ACPPCONNECTOR
 SUPPORT_COMPONENT_PREFIX = "acppsupport"
 UNASSIGNED_GROUP_NAMES = ("0",)   # AutoCAD default layer: pipes/equipment/valves not assigned to any line
+# top-level group (lower case) -> name of the pseudo line it is drawn as
+STRUCTURE_GROUPS = {
+    "pipe rack": "PIPE RACK",
+    "a-cols": "COLUMNS",
+}
+FLOOR_LINE_NAME = "FLOOR"
+FLOOR_MAX_THICKNESS_M = 1.0     # floor slab: thinner than this ...
+FLOOR_MIN_FOOTPRINT_M2 = 100.0  # ... and at least this big (X * Y)
 MIN_PIPE_CHILD_RATIO = 0.5     # a group is a piping line if >= 50% of its direct children are pipe components
 
 
@@ -196,6 +206,18 @@ class FBXLoader:
                 support_groups.append((support_base_name(name), name, parts))
                 continue
 
+            if name.lower() in STRUCTURE_GROUPS:
+                struct_name = STRUCTURE_GROUPS[name.lower()]
+                struct = lines_by_name.get(struct_name)
+                if struct is None:
+                    struct = PipingLine(name=struct_name)
+                    lines_by_name[struct_name] = struct
+                    model.lines.append(struct)
+                struct.parts.extend(
+                    self._collect_parts(top, default_component="ACPPSTRUCTUREBEAM")
+                )
+                continue
+
             pipe_kids = sum(1 for c in child_names if is_pipe_component_name(c))
             mostly_pipe = len(child_names) > 0 and pipe_kids / len(child_names) >= MIN_PIPE_CHILD_RATIO
             if mostly_pipe or name.lower().startswith("cip-"):
@@ -221,10 +243,36 @@ class FBXLoader:
             else:
                 model.orphan_supports.append((group_name, parts))
 
+        self._extract_floor(model)
+
         model.load_seconds = time.time() - started
         self.model = model
         report("Done.", 1.0)
         return model
+
+    def _extract_floor(self, model):
+        """Move the floor slab (largest thin solid of group "0") to a line "FLOOR"."""
+        best = None
+        best_area = 0.0
+        k = model.unit_meters
+
+        for part in model.unassigned_parts:
+            if len(part.vertices) == 0:
+                continue
+            size = (part.vertices.max(axis=0) - part.vertices.min(axis=0)) * k
+            area = size[0] * size[1]
+            if size[2] <= FLOOR_MAX_THICKNESS_M and area >= FLOOR_MIN_FOOTPRINT_M2:
+                if area > best_area:
+                    best = part
+                    best_area = area
+
+        if best is None:
+            return
+
+        model.unassigned_parts = [p for p in model.unassigned_parts if p is not best]
+        floor = PipingLine(name=FLOOR_LINE_NAME)
+        floor.parts.append(best)
+        model.lines.append(floor)
 
     def _build_tree(self, node):
         """Read one node and all its descendants exactly once into plain records."""

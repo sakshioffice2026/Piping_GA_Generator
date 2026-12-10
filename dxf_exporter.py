@@ -1,3 +1,4 @@
+import re
 import zlib
 
 import ezdxf
@@ -33,7 +34,7 @@ class DXFExporter:
 
     def get_line_layer(self, line_number, color):
         """Create or retrieve a layer for a piping line."""
-        layer_name = str(line_number)
+        layer_name = re.sub(r'[<>/\\":;?*|=`,]', "_", str(line_number))
 
         if layer_name not in self.doc.layers:
             self.doc.layers.new(
@@ -43,13 +44,35 @@ class DXFExporter:
 
         return layer_name
 
+    def _block_name(self, line_number):
+        """Valid, unique DXF block name for a piping line."""
+        base = "PIPE_" + re.sub(r'[<>/\\":;?*|=`,\s]', "_", str(line_number))
+        base = base[:200]
+        name = base
+        counter = 2
+        while name in self.doc.blocks:
+            name = f"{base}_{counter}"
+            counter += 1
+        return name
+
     def export_view(self, arranged_view):
-        """Draw the projected pipe edges."""
+        """Draw the projected pipe edges, one DXF block per piping line."""
         if self.doc is None:
             self.create_document()
 
+        try:
+            from dwg_lookup import DwgLookup
+            if getattr(self, "_dwg", None) is None:
+                self._dwg = DwgLookup()
+        except Exception:
+            self._dwg = None
+
+        by_line = {}
         for edge in arranged_view.get("edges", []):
             line_number = edge.get("line_number", "UNKNOWN")
+            by_line.setdefault(line_number, []).append(edge)
+
+        for line_number, edges in by_line.items():
             color_index = (
                 zlib.crc32(str(line_number).encode("utf-8"))
                 % len(self.line_colors)
@@ -60,11 +83,43 @@ class DXFExporter:
                 self.line_colors[color_index]
             )
 
-            self.msp.add_line(
-                edge["start"],
-                edge["end"],
+            block = self.doc.blocks.new(
+                name=self._block_name(line_number)
+            )
+
+            for edge in edges:
+                block.add_line(
+                    edge["start"],
+                    edge["end"],
+                    dxfattribs={"layer": layer}
+                )
+
+            dwg_number = ""
+            if self._dwg is not None and self._dwg.available:
+                dwg_number = self._dwg.get(line_number)
+
+            block.add_attdef(
+                "LINE_NAME",
+                (0, 0),
+                str(line_number),
+                dxfattribs={"layer": layer, "height": 2.5, "flags": 1}
+            )
+            block.add_attdef(
+                "DWG_NUMBER",
+                (0, -4),
+                dwg_number,
+                dxfattribs={"layer": layer, "height": 2.5, "flags": 1}
+            )
+
+            insert = self.msp.add_blockref(
+                block.name,
+                (0, 0),
                 dxfattribs={"layer": layer}
             )
+            insert.add_auto_attribs({
+                "LINE_NAME": str(line_number),
+                "DWG_NUMBER": dwg_number,
+            })
 
         self.add_view_title(
             arranged_view.get("name", "VIEW"),
@@ -239,40 +294,85 @@ class DXFExporter:
         x_left,
         y_top,
         y_bottom,
-        column_width=100.0,
+        column_width=110.0,
         title="LINE LIST"
     ):
         """
-        Draw a numbered line list ("1 = LINE NAME") beside a view.
+        Draw the line list as a ruled table beside a view.
 
-        legend: list of (number, name). Rows continue in a new column to
-        the right when y_bottom is reached.
+        legend rows: (number, name) or (number, name, excel_line_number)
+        Columns: NO | LINE NAME | EXCEL LINE NUMBER
         """
         if self.doc is None:
             self.create_document()
 
-        row_height = 4.5
+        w_no = 8.0
+        w_name = 62.0
+        row_h = 3.5
+        text_h = 1.6
+
+        def line(x1, y1, x2, y2):
+            self.msp.add_line(
+                (x1, y1), (x2, y2), dxfattribs={"layer": "GA-TEXT"}
+            )
+
+        def text(value, x, y, height):
+            self.msp.add_text(
+                str(value),
+                dxfattribs={
+                    "layer": "GA-TEXT",
+                    "height": height,
+                    "width": 0.85
+                }
+            ).set_placement((x, y))
 
         self.msp.add_text(
             title,
             dxfattribs={"layer": "GA-TEXT", "height": 4.0}
         ).set_placement((x_left, y_top))
 
-        y = y_top - 8.0
+        table_top = y_top - 6.0
+        rows_per_col = max(1, int((table_top - y_bottom) / row_h) - 1)
+
         x = x_left
+        index = 0
+        total = len(legend)
 
-        for number, name in legend:
+        while index < total:
 
-            if y < y_bottom:
-                x += column_width
-                y = y_top - 8.0
+            chunk = legend[index:index + rows_per_col]
+            n_rows = len(chunk) + 1
+            table_bottom = table_top - n_rows * row_h
 
-            self.msp.add_text(
-                f"{number} = {name}",
-                dxfattribs={"layer": "GA-TEXT", "height": 2.5}
-            ).set_placement((x, y))
+            text("NO", x + 1.0, table_top - row_h + 1.0, text_h)
+            text("LINE NAME", x + w_no + 1.0, table_top - row_h + 1.0, text_h)
+            text("EXCEL LINE NO.", x + w_no + w_name + 1.0,
+                 table_top - row_h + 1.0, text_h)
 
-            y -= row_height
+            for r in range(n_rows + 1):
+                yy = table_top - r * row_h
+                line(x, yy, x + column_width, yy)
+
+            for xx in (
+                x,
+                x + w_no,
+                x + w_no + w_name,
+                x + column_width
+            ):
+                line(xx, table_top, xx, table_bottom)
+
+            for r, row in enumerate(chunk, start=1):
+                number = row[0]
+                name = row[1]
+                xls = row[2] if len(row) > 2 else ""
+                ty = table_top - (r + 1) * row_h + 1.0
+                text(number, x + 1.0, ty, text_h)
+                text(name, x + w_no + 1.0, ty, text_h)
+                text(xls, x + w_no + w_name + 1.0, ty, text_h)
+
+            index += rows_per_col
+            x += column_width + 5.0
+
     def save(self, file_path):
         """Save the DXF document."""
         if self.doc is None:
