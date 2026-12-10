@@ -1,0 +1,27 @@
+GROUP '0': direct children=1639  meshes below=1584  vertices below=819200
+
+DIRECT CHILD NAMES (count)
+------------------------------------------------------------
+   733  'ACPPCONNECTOR'
+   373  'ACPPPIPE'
+   269  'ACPPPIPEINLINEASSET'
+   140  'ACPPEQUIPMENT'
+    85  '3D Solid'
+    21  'valve-100'
+    10  'valve-2'
+     2  'VALVE-80'
+     1  'valve-3'
+     1  'VALVE-100-1'
+     1  'VALVE-80-1'
+     1  'VALVE-80-2'
+     1  'VALVE-65-1'
+     1  'PolyLine'
+
+WHAT THE MOST COMMON KINDS CONTAIN (names one level down)
+------------------------------------------------------------
+'ACPPCONNECTOR': first instance has meshes=0 verts=0; children: 
+'ACPPPIPE': first instance has meshes=2 verts=88; children: 2x 'Subentity'
+'ACPPPIPEINLINEASSET': first instance has meshes=1 verts=71; children: 
+'ACPPEQUIPMENT': first instance has meshes=1 verts=1804; children: 3x 'Subentity'
+'3D Solid': first instance has meshes=1 verts=8; children: 
+'valve-100': first instance has meshes=15 verts=2707; children: 1x 'valve-100'
