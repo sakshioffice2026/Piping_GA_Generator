@@ -161,7 +161,12 @@ def run_generate(out_dir, cut_elevations):
         os.makedirs(out_dir, exist_ok=True)
         stem = os.path.splitext(os.path.basename(fbx_path))[0].replace(" ", "_")
         written = []
-
+        run_no = 1
+        for existing in os.listdir(out_dir):
+            found = re.match(re.escape(stem) + r"_.*_(\d{3})\.dxf$", existing)
+            if found:
+                run_no = max(run_no, int(found.group(1)) + 1)
+        tag = f"{run_no:03d}"
         log("Extracting pipe geometry...")
         progress(5)
         geometry = GeometryEngine().extract(model)
@@ -200,7 +205,7 @@ def run_generate(out_dir, cut_elevations):
                 ("DATE", datetime.date.today().strftime("%d-%m-%Y")),
             ],
         )
-        ga_path = os.path.join(out_dir, f"{stem}_GA.dxf")
+        ga_path = os.path.join(out_dir, f"{stem}_GA_{tag}.dxf")
         exporter.save(ga_path)
         written.append(ga_path)
         log(f"Saved: {os.path.basename(ga_path)}  (1:{int(ga.scale_denominator)})")
@@ -214,7 +219,7 @@ def run_generate(out_dir, cut_elevations):
             for number, level in enumerate(levels):
                 plan = projector.project(level["geometry"], "PLAN")
                 path = os.path.join(
-                    out_dir, f"{stem}_{level['name'].replace(' ', '_')}.dxf"
+                out_dir, f"{stem}_{level['name'].replace(' ', '_')}_{tag}.dxf"
                 )
                 title = f"PLAN - {level['name']} ({level['label']})"
                 scale, _ = write_sheet(plan, title, path, numbered=True)
@@ -224,7 +229,7 @@ def run_generate(out_dir, cut_elevations):
 
         log("Writing isometric sheet...")
         progress(90)
-        iso_path = os.path.join(out_dir, f"{stem}_ISO.dxf")
+        iso_path = os.path.join(out_dir, f"{stem}_ISO_{tag}.dxf")
         scale, _ = write_sheet(views["ISO"], "ISOMETRIC VIEW", iso_path, numbered=True)
         written.append(iso_path)
         log(f"Saved: {os.path.basename(iso_path)}  (1:{int(scale)})")
