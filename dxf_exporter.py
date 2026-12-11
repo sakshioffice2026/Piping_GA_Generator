@@ -318,38 +318,58 @@ class DXFExporter:
         legend rows: (number, name)
                   or (number, name, dwg_number)
                   or (number, name, dwg_number, drawing_name)
-        Columns: NO | LINE NAME | DWG NUMBER
-        A row with a drawing name is two text lines high: the line name
-        above and the drawing name below, both in the LINE NAME column.
-        The DWG NUMBER column shows only the number.
+        Columns: NO | LINE NUMBER | DWG NAME | DWG NUMBER | COUNT
+        COUNT = how many rows of this sheet share the same DWG NAME
+        (1 for a single row, and 1 for rows without a drawing name).
         """
         if self.doc is None:
             self.create_document()
 
-        w_no = 8.0
-        w_name = 70.0
-        row_single = 3.5
-        row_double = 6.5
+        w_no = 6.0
+        w_line = 40.0
+        w_dname = 38.0
+        w_dwg = 17.0
+        w_count = column_width - (w_no + w_line + w_dname + w_dwg)
+        row_h = 3.5
         text_h = 1.6
-        sub_h = 1.4
+        name_h = 1.3
+
+        x_line = w_no
+        x_dname = x_line + w_line
+        x_dwg = x_dname + w_dname
+        x_count = x_dwg + w_dwg
+
+        # count rows sharing the same drawing name
+        name_counts = {}
+        for row in legend:
+            dname = row[3] if len(row) > 3 else ""
+            if dname:
+                name_counts[dname] = name_counts.get(dname, 0) + 1
 
         def line(x1, y1, x2, y2):
             self.msp.add_line(
                 (x1, y1), (x2, y2), dxfattribs={"layer": "GA-TEXT"}
             )
 
-        def text(value, x, y, height):
+        def text(value, x, y, height, cell_w=None):
+            value = str(value)
+            factor = 0.85
+            if cell_w is not None and value:
+                avail = cell_w - 1.5
+                need = len(value) * height * 1.1
+                if need * factor > avail:
+                    factor = avail / need
+                    if factor < 0.4:
+                        factor = 0.4
+                        height = avail / (len(value) * 1.1 * factor)
             self.msp.add_text(
-                str(value),
+                value,
                 dxfattribs={
                     "layer": "GA-TEXT",
                     "height": height,
-                    "width": 0.85
+                    "width": factor
                 }
             ).set_placement((x, y))
-
-        def row_height(row):
-            return row_double if len(row) > 3 and row[3] else row_single
 
         self.msp.add_text(
             title,
@@ -358,24 +378,14 @@ class DXFExporter:
 
         table_top = y_top - 6.0
         available = table_top - y_bottom
+        rows_per_column = max(1, int(available // row_h) - 1)
 
-        # split the rows into columns that fit the available height
-        columns = []
-        current = []
-        used = row_single
-        for row in legend:
-            h = row_height(row)
-            if current and used + h > available:
-                columns.append(current)
-                current = []
-                used = row_single
-            current.append(row)
-            used += h
-        if current:
-            columns.append(current)
+        columns = [
+            legend[i:i + rows_per_column]
+            for i in range(0, len(legend), rows_per_column)
+        ]
 
         x = x_left
-        x_dwg = w_no + w_name
 
         for chunk in columns:
 
@@ -383,11 +393,13 @@ class DXFExporter:
             line(x, y, x + column_width, y)
 
             # header row
-            text("NO", x + 1.0, y - row_single + 1.0, text_h)
-            text("LINE NAME", x + w_no + 1.0, y - row_single + 1.0, text_h)
-            text("DWG NUMBER", x + x_dwg + 1.0,
-                 y - row_single + 1.0, text_h)
-            y -= row_single
+            ty = y - row_h + 1.0
+            text("NO", x + 1.0, ty, text_h, w_no)
+            text("LINE NUMBER", x + x_line + 1.0, ty, text_h, w_line)
+            text("DWG NAME", x + x_dname + 1.0, ty, text_h, w_dname)
+            text("DWG NUMBER", x + x_dwg + 1.0, ty, text_h, w_dwg)
+            text("COUNT", x + x_count + 1.0, ty, text_h, w_count)
+            y -= row_h
             line(x, y, x + column_width, y)
 
             # data rows
@@ -396,19 +408,17 @@ class DXFExporter:
                 name = row[1]
                 dwg = row[2] if len(row) > 2 else ""
                 dname = row[3] if len(row) > 3 else ""
+                count = name_counts.get(dname, 1) if dname else 1
 
-                h = row_height(row)
-                y_next = y - h
-                mid = y_next + (h - text_h) / 2.0
+                y_next = y - row_h
+                ty = y_next + 1.0
 
-                text(number, x + 1.0, mid, text_h)
-                text(dwg, x + x_dwg + 1.0, mid, text_h)
-
+                text(number, x + 1.0, ty, text_h, w_no)
+                text(name, x + x_line + 1.0, ty, text_h, w_line)
                 if dname:
-                    text(name, x + w_no + 1.0, y_next + 3.7, text_h)
-                    text(dname, x + w_no + 1.0, y_next + 1.0, sub_h)
-                else:
-                    text(name, x + w_no + 1.0, mid, text_h)
+                    text(dname, x + x_dname + 1.0, ty + 0.15, name_h, w_dname)
+                text(dwg, x + x_dwg + 1.0, ty, text_h, w_dwg)
+                text(count, x + x_count + 1.0, ty, text_h, w_count)
 
                 line(x, y_next, x + column_width, y_next)
                 y = y_next
@@ -416,8 +426,10 @@ class DXFExporter:
             # vertical lines
             for xx in (
                 x,
-                x + w_no,
+                x + x_line,
+                x + x_dname,
                 x + x_dwg,
+                x + x_count,
                 x + column_width
             ):
                 line(xx, table_top, xx, y)
