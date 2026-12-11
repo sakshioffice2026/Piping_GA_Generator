@@ -217,7 +217,7 @@ def run_generate(out_dir, cut_elevations):
                     out_dir, f"{stem}_{level['name'].replace(' ', '_')}.dxf"
                 )
                 title = f"PLAN - {level['name']} ({level['label']})"
-                scale, _ = write_sheet(plan, title, path)
+                scale, _ = write_sheet(plan, title, path, numbered=True)
                 written.append(path)
                 log(f"Saved: {os.path.basename(path)}  (1:{int(scale)})")
                 progress(50 + int(35 * (number + 1) / max(len(levels), 1)))
